@@ -172,7 +172,7 @@ Transaction IDs are deterministic, so importing the same normalized bank transac
 | Weekly | `/weekly/` | Weekly scorecard, bills, pace, and credit-card paydown tracking |
 | Waterfall | `/waterfall/` | BFM surplus and Personal debt-paydown scenarios |
 | Reports | `/reports/` | Monthly detail, category drill-downs, exports, and CSS spending trends |
-| Connected Accounts | `/plaid/` | Plaid Link, per-item sync, account visibility, rename, and disconnect |
+| Connected Accounts | `/plaid/` | Plaid Link, reconnect, sync alerts, per-item sync, account visibility, rename, and disconnect |
 | Data Sources | `/data-sources/` | Vendor-order imports and supported vendor-account connections |
 | Import | `/upload/` | CSV/PDF statement sources, profiles, preview, confirmation, and undo |
 | Match/Categorize | `/match/`, `/categorize-vendors/`, `/categorize/` | Vendor matching and remaining categorization workflow |
@@ -183,6 +183,8 @@ Transaction IDs are deterministic, so importing the same normalized bank transac
 Plaid is the primary bank-transaction integration when configured. Users can connect and sync accounts from `/plaid/`. GitHub Actions also calls the bearer-protected `/plaid/sync-all` endpoint on the configured daily schedule. The application does not perform a Plaid sync merely because the server starts.
 
 CSV/PDF bank statements remain available as a fallback. Vendor imports support Amazon order CSVs and Henry Schein XLSX exports. Vendor data can be matched to bank transactions to replace generic charge descriptions with actual product/order context and to create categorized transaction splits.
+
+On Connected Accounts, Reconnect starts Plaid update mode for an existing institution in the selected ledger. Keep all originally enabled accounts selected. After success, a targeted sync verifies the selection before advancing the cursor. If the bank reports no accounts, reconnect allows account selection. A mismatch requires review. Avoid disconnecting or creating a duplicate connection. In-app warnings indicate an error, no successful sync, or a last success older than 36 hours. Times display in US Central time. Run `python -m scripts.plaid_reconnect_test` for isolated checks.
 
 After a successful LL Plaid sync, an optional bridge can upsert eligible transactions to the configured Luxe Legacy downstream service. The bridge is a no-op when either environment variable is absent. It accepts only non-empty Plaid transaction IDs that are already free of surrounding whitespace, withholds every row in an ambiguous duplicate-key group while continuing unrelated valid rows, and explicitly uses `plaid_transaction_id` as the downstream conflict target. It never changes the Ledger databases' source-of-truth role.
 

@@ -6,21 +6,14 @@
         return document.querySelector("[data-plaid-controller]");
     }
 
-    function primaryButton() {
-        return document.getElementById("connect-btn");
-    }
-
-    function resetConnectButton() {
-        var button = primaryButton();
-        if (button) {
-            button.disabled = false;
-            button.textContent = "Connect a Bank";
-        }
-    }
-
-    function connectAccount() {
+    function connectAccount(button) {
         var root = controllerRoot();
-        var button = primaryButton();
+        var repair = button.dataset.plaidAction === "reconnect";
+        var label = button.textContent;
+        function resetConnectButton() {
+            button.disabled = false;
+            button.textContent = label;
+        }
         if (!root || !button) {
             return;
         }
@@ -28,7 +21,10 @@
         button.disabled = true;
         button.textContent = "Loading\u2026";
 
-        fetch(root.dataset.linkTokenUrl, {method: "POST"})
+        fetch(repair ? root.dataset.reconnectUrl : root.dataset.linkTokenUrl, {
+            method: "POST",
+            body: repair ? new FormData(button.form) : undefined,
+        })
             .then(function (response) {
                 return response.json();
             })
@@ -42,6 +38,16 @@
                 var handler = window.Plaid.create({
                     token: data.link_token,
                     onSuccess: function (publicToken, metadata) {
+                        if (repair) {
+                            button.textContent = "Syncing…";
+                            var verify = document.createElement("input");
+                            verify.type = "hidden";
+                            verify.name = "verify_connection";
+                            verify.value = "1";
+                            button.form.appendChild(verify);
+                            button.form.requestSubmit();
+                            return;
+                        }
                         return fetch(root.dataset.exchangeTokenUrl, {
                             method: "POST",
                             headers: {"Content-Type": "application/json"},
@@ -71,7 +77,7 @@
                     onExit: function (error) {
                         resetConnectButton();
                         if (error) {
-                            console.error("Plaid Link exit error:", error);
+                            window.alert("Plaid could not finish. Please try again.");
                         }
                     },
                 });
@@ -89,9 +95,9 @@
         if (!(event.target instanceof Element) || !controllerRoot()) {
             return;
         }
-        var control = event.target.closest('[data-plaid-action="connect"]');
+        var control = event.target.closest('[data-plaid-action="connect"], [data-plaid-action="reconnect"]');
         if (control) {
-            connectAccount();
+            connectAccount(control);
         }
     });
 

@@ -6919,7 +6919,7 @@ def main() -> None:
             and upgrade_item is not None
             and upgrade_item["accounts_last_synced"] is None
             and upgrade_item["liabilities_last_synced"] is None
-            and upgrade_version == 58,
+            and upgrade_version == 59,
             "Plaid account state: populated schema-57 upgrade should preserve the item and add null freshness markers",
         )
 

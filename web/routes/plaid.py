@@ -1,8 +1,10 @@
 """Plaid integration routes — connect banks, sync transactions."""
 
+import json
 import logging
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from flask import Blueprint, request, flash, redirect, url_for, g, jsonify
 
@@ -24,12 +26,71 @@ def _plaid_available() -> bool:
     return bool(os.environ.get("PLAID_CLIENT_ID") and os.environ.get("PLAID_SECRET"))
 
 
+def _sync_health(last, reason):
+    messages = {
+        "ITEM_LOGIN_REQUIRED": "Sign in again using Reconnect.",
+        "NO_ACCOUNTS": "No accounts available. Reconnect and select the original accounts.",
+        "MISMATCH": "Account selection changed. Reconnect with the original accounts.",
+        "FAILED": "Sync failed. Try Sync again.",
+    }
+    display = None
+    try:
+        stamp = datetime.fromisoformat(last)
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        display = stamp.astimezone(ZoneInfo("America/Chicago")).strftime("%b %d, %Y %I:%M %p %Z")
+        stale = datetime.now(timezone.utc) - stamp > timedelta(hours=36)
+    except (ValueError, TypeError, OverflowError):
+        stale = True
+    warning = messages.get(reason)
+    if not warning and stale:
+        warning = "Sync overdue" if display else "No successful sync recorded"
+    return display, warning
+
+
+def sync_warning_count(entity):
+    conn = get_connection(entity)
+    try:
+        return sum(bool(_sync_health(*row)[1]) for row in conn.execute(
+            "SELECT last_synced, reason FROM plaid_items LEFT JOIN plaid_sync_alerts "
+            "USING(item_id) WHERE is_vendor=0"
+        ))
+    finally:
+        conn.close()
+
+
+def _record_failure(entity, item_id, exc):
+    try:
+        code = json.loads(getattr(exc, "body", None) or "{}").get("error_code")
+    except (ValueError, TypeError, AttributeError):
+        code = None
+    if isinstance(exc, AccountSelectionMismatch):
+        code = "MISMATCH"
+    elif code not in ("ITEM_LOGIN_REQUIRED", "NO_ACCOUNTS"):
+        code = "FAILED"
+    conn = get_connection(entity)
+    try:
+        with conn:
+            conn.execute(
+                "INSERT INTO plaid_sync_alerts(item_id,reason) "
+                "SELECT item_id,? FROM plaid_items WHERE item_id=? AND is_vendor=0 "
+                "ON CONFLICT(item_id) DO UPDATE SET reason=CASE WHEN excluded.reason='FAILED' THEN reason ELSE excluded.reason END",
+                (code, item_id),
+            )
+    finally:
+        conn.close()
+
+
+class AccountSelectionMismatch(Exception):
+    pass
+
+
 def _get_items(entity_key: str) -> list[dict]:
     """Load spending Plaid items (not vendor accounts) for the current entity."""
     conn = get_connection(entity_key)
     try:
         rows = conn.execute(
-            "SELECT * FROM plaid_items WHERE is_vendor = 0 ORDER BY created_at DESC"
+            "SELECT * FROM plaid_items LEFT JOIN plaid_sync_alerts USING(item_id) WHERE is_vendor = 0 ORDER BY created_at DESC"
         ).fetchall()
         return [dict(r) for r in rows]
     finally:
@@ -80,9 +141,9 @@ def index():
             # Format dates as "Jan 15, 2025"
             item["earliest_date"] = _fmt_date(row["earliest"])
             item["latest_date"] = _fmt_date(row["latest"])
-            # Format last_synced ISO timestamp
-            if item.get("last_synced"):
-                item["last_synced_display"] = _fmt_date(item["last_synced"][:10])
+            item["last_synced_display"], item["warning"] = _sync_health(
+                item.get("last_synced"), item.get("reason")
+            )
         # Manual accounts (not yet Plaid-connected) — shown as "not connected" placeholders
         manual_rows = conn.execute(
             "SELECT id, account_name FROM account_balances "
@@ -99,6 +160,26 @@ def index():
         manual_accounts=manual_accounts,
         plaid_available=_plaid_available(),
     )
+
+
+@bp.route("/reconnect", methods=["POST"])
+def reconnect():
+    item = next((i for i in _get_items(g.entity_key)
+                 if i["item_id"] == request.form.get("item_id")), None)
+    if not item:
+        return jsonify(error="Connection unavailable in this ledger."), 404
+    from core.crypto import decrypt_token
+    from core.plaid_client import create_update_token
+    try:
+        token = create_update_token(
+            f"expense-tracker-{g.entity_key}", decrypt_token(item["access_token"]),
+            item.get("reason") in ("NO_ACCOUNTS", "MISMATCH"),
+        )
+    except Exception:
+        return jsonify(error="Unable to start Plaid reconnect. Try again later."), 502
+    response = jsonify(link_token=token)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @bp.route("/link-token", methods=["POST"])
@@ -235,7 +316,11 @@ def sync_all():
 
 def _do_sync():
     """Sync the current entity (g.entity_key), flash result, redirect."""
-    result = _sync_entity(g.entity_key, target_item_id=request.form.get("item_id"))
+    target = request.form.get("item_id")
+    if target and request.form.get("verify_connection") == "1":
+        result = _sync_entity(g.entity_key, target_item_id=target, verify_connection=True)
+    else:
+        result = _sync_entity(g.entity_key, target_item_id=target)
 
     if result.get("skipped"):
         flash("No connected accounts to sync.", "warning")
@@ -276,18 +361,18 @@ def _safe_plaid_item_error(exc: Exception) -> str:
     return "item sync failed"
 
 
-def _sync_entity(entity_key: str, target_item_id: str | None = None) -> dict:
+def _sync_entity(entity_key: str, target_item_id: str | None = None, *, verify_connection=False) -> dict:
     """Core Plaid sync for one entity. Returns result dict (no Flask side-effects)."""
     conn = get_connection(entity_key)
     try:
         if target_item_id:
             rows = conn.execute(
-                "SELECT * FROM plaid_items WHERE item_id=? AND is_vendor = 0",
+                "SELECT * FROM plaid_items LEFT JOIN plaid_sync_alerts USING(item_id) WHERE item_id=? AND is_vendor = 0",
                 (target_item_id,),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT * FROM plaid_items WHERE is_vendor = 0 "
+                "SELECT * FROM plaid_items LEFT JOIN plaid_sync_alerts USING(item_id) WHERE is_vendor = 0 "
                 "ORDER BY created_at, item_id"
             ).fetchall()
         items = [dict(r) for r in rows]
@@ -322,6 +407,12 @@ def _sync_entity(entity_key: str, target_item_id: str | None = None) -> dict:
             finally:
                 conn.close()
 
+            if verify_connection or item.get("reason") in ("NO_ACCOUNTS", "MISMATCH", "ITEM_LOGIN_REQUIRED"):
+                from core.plaid_client import get_accounts
+                available = {a["account_id"] for a in get_accounts(access_token)}
+                if not available or not enabled_accounts.issubset(available):
+                    raise AccountSelectionMismatch()
+
             result = plaid_get_transactions(access_token, cursor=item.get("cursor"))
 
             conn = get_connection(entity_key)
@@ -340,6 +431,10 @@ def _sync_entity(entity_key: str, target_item_id: str | None = None) -> dict:
             total_removed += item_counts["removed"]
 
         except Exception as exc:
+            try:
+                _record_failure(entity_key, item["item_id"], exc)
+            except Exception:
+                log.warning("Could not save Plaid sync warning")
             item_label = item.get("institution_name") or item["item_id"]
             errors.append(f"{item_label}: {_safe_plaid_item_error(exc)}")
 
@@ -552,6 +647,7 @@ def _apply_plaid_transaction_updates(
                 counts["removed"] += removed_delete.rowcount
 
             now = datetime.now(timezone.utc).isoformat()
+            conn.execute("DELETE FROM plaid_sync_alerts WHERE item_id=?", (item_id,))
             cursor_update = conn.execute(
                 "UPDATE plaid_items SET cursor=?, last_synced=? WHERE item_id=?",
                 (result["next_cursor"], now, item_id),
