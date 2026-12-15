@@ -432,6 +432,9 @@ def create_app():
         _cleanup_temp_files()
 
     # ── Template context ─────────────────────────────────────────────────────
+    from web.routes.plaid import sync_warning_count
+    app.jinja_env.globals["sync_warning_count"] = sync_warning_count
+
     @app.context_processor
     def _inject_globals():
         if _is_entity_setup_exempt_path(request.path) or request.path.startswith("/auth/"):

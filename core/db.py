@@ -868,6 +868,12 @@ _MIGRATIONS: list[tuple[int, str]] = [
     (56, _MIGRATION_56),
     (57, _MIGRATION_57),
     (58, _MIGRATION_58),
+    (59, """
+        CREATE TABLE IF NOT EXISTS plaid_sync_alerts (
+            item_id TEXT PRIMARY KEY REFERENCES plaid_items(item_id) ON DELETE CASCADE,
+            reason TEXT NOT NULL
+        );
+    """),
 ]
 
 

@@ -8,6 +8,7 @@
 
 {% block content %}
 <div data-plaid-controller
+     data-reconnect-url="{{ url_for('plaid.reconnect') }}"
      data-link-token-url="{{ url_for('plaid.link_token') }}"
      data-exchange-token-url="{{ url_for('plaid.exchange_token') }}">
 <h1 class="page-title">Connected Accounts</h1>
@@ -52,6 +53,11 @@
                 <span class="text-xs plaid-status-never">Never synced</span>
                 {% endif %}
             </div>
+            {% if item.warning %}
+            <div role="alert" class="alert alert-warning">{{ item.warning }}</div>
+            {% else %}
+            <div class="text-xs">Sync current</div>
+            {% endif %}
             {% if item.txn_count %}
             <div class="text-xs text-muted plaid-item-stats">
                 {{ item.txn_count }} transactions &middot; {{ item.earliest_date }} to {{ item.latest_date }}
@@ -61,6 +67,7 @@
         <div class="plaid-item-actions">
             <form method="post" action="{{ url_for('plaid.sync') }}" class="plaid-inline-form">
                 <input type="hidden" name="item_id" value="{{ item.item_id }}">
+                <button type="button" class="btn btn-sm btn-secondary" data-plaid-action="reconnect">Reconnect</button>
                 <button type="submit" class="btn btn-sm btn-secondary">Sync</button>
             </form>
             <form method="post" action="{{ url_for('plaid.disconnect', item_id=item.item_id) }}"

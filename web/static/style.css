@@ -2691,6 +2691,7 @@ input[type="checkbox"] {
     flex-shrink: 0;
 }
 .plaid-toolbar,
+.plaid-item-header, .plaid-item-actions { flex-wrap: wrap; }
 .plaid-item-actions {
     display: flex;
     align-items: center;

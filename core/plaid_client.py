@@ -60,6 +60,24 @@ def create_link_token(user_id: str = "expense-tracker-user") -> str:
     return resp.link_token
 
 
+def create_update_token(user_id: str, access_token: str, select_accounts: bool) -> str:
+    """Repair the existing Item without creating a second connection."""
+    from plaid.model.link_token_create_request_update import LinkTokenCreateRequestUpdate
+
+    options = {}
+    if select_accounts:
+        options["update"] = LinkTokenCreateRequestUpdate(account_selection_enabled=True)
+    request = LinkTokenCreateRequest(
+        user=LinkTokenCreateRequestUser(client_user_id=user_id),
+        client_name="The Ledger",
+        access_token=access_token,
+        country_codes=[CountryCode("US")],
+        language="en",
+        **options,
+    )
+    return _get_client().link_token_create(request).link_token
+
+
 def exchange_public_token(public_token: str) -> dict:
     """Exchange a public token for an access token. Returns {access_token, item_id}."""
     client = _get_client()

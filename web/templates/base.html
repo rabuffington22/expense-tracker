@@ -51,6 +51,15 @@
     {% include "components/sidebar.html" %}
 
     <div class="main" id="main-content">
+        {% if entity_key and request.endpoint != 'plaid.index' %}
+        {% set plaid_alert_total = sync_warning_count(entity_key) %}
+        {% if plaid_alert_total %}
+        <div class="alert alert-warning" role="status">
+            {{ plaid_alert_total }} bank connection{{ 's' if plaid_alert_total != 1 }} need{{ 's' if plaid_alert_total == 1 }} attention.
+            <a href="{{ url_for('plaid.index') }}">Review connections</a>
+        </div>
+        {% endif %}
+        {% endif %}
         {% with messages = get_flashed_messages(with_categories=true) %}
         {% if messages %}
             {% for category, message in messages %}
