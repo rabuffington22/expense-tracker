@@ -2690,9 +2690,10 @@ input[type="checkbox"] {
     gap: 0.4rem;
     flex-shrink: 0;
 }
+.plaid-item-header { flex-wrap: wrap; }
 .plaid-toolbar,
-.plaid-item-header, .plaid-item-actions { flex-wrap: wrap; }
 .plaid-item-actions {
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     gap: 1rem;
